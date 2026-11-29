@@ -1019,7 +1019,7 @@ html,body{
     <div id="orders-empty" class="orders-empty" style="display:none">
       <div class="orders-empty-icon">⏳</div>
       <div class="orders-empty-title">في انتظار الطلبات</div>
-      <div class="orders-empty-sub">Waiting for new orders<br>Orders above 25 SAR · Dine-in &amp; Takeaway</div>
+      <div class="orders-empty-sub">Waiting for new orders<br>Orders 29 SAR &amp; above · Dine-in &amp; Takeaway</div>
     </div>
 
     <!-- History section -->
@@ -1489,11 +1489,23 @@ async function fetchOrders(){
       headers:{'Content-Type':'application/json','apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY},
       body: JSON.stringify({branch: BRANCH})
     });
-    if(!res.ok){ console.log('[FETCH] edge fn error:', res.status); return; }
+    if(!res.ok){ return; }
     const data = await res.json();
-    console.log('[FETCH] orders returned:', (data.orders||[]).map(o=>o.bill_uid));
-    renderOrders(data.orders || []);
-  } catch(e){ console.log('[FETCH] exception:', e.message); }
+    const orders = data.orders || [];
+    renderOrders(orders);
+    // Adaptive polling: schedule next poll based on result and Saudi time
+    if(_pollActive){
+      const saudiHour = (new Date().getUTCHours() + 3) % 24;
+      const isBusy = saudiHour >= 13 || saudiHour < 4;
+      if(orders.length > 0){
+        _emptyPollCount = 0;
+      } else {
+        _emptyPollCount = isBusy ? 0 : _emptyPollCount + 1;
+      }
+      const delay = (isBusy || _emptyPollCount < 3) ? 8000 : 20000;
+      _pollTimer = setTimeout(fetchOrders, delay);
+    }
+  } catch(e){}
 }
 
 // Track bill_uids currently displayed to detect NEW arrivals for animation
@@ -1591,14 +1603,19 @@ function toggleHistory(){
   if(label) label.textContent = isOpen ? 'Show History' : 'Hide History';
 }
 
+let _emptyPollCount = 0;
+let _pollActive = false;
+
 function startPolling(){
   stopPolling();
-  fetchOrders(); // immediate first fetch
-  _pollTimer = setInterval(fetchOrders, 5000);
+  _pollActive = true;
+  _emptyPollCount = 0;
+  fetchOrders(); // immediate first fetch (next poll scheduled inside fetchOrders)
 }
 
 function stopPolling(){
-  if(_pollTimer){ clearInterval(_pollTimer); _pollTimer = null; }
+  _pollActive = false;
+  if(_pollTimer){ clearTimeout(_pollTimer); _pollTimer = null; }
 }
 
 function startRealtime(){
