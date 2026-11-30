@@ -1517,12 +1517,17 @@ async function fetchOrders(){
 // Track bill_uids currently displayed to detect NEW arrivals for animation
 let _displayedBillUids = new Set();
 
+// Track bill_uids claimed this session — never show them again on this tablet
+let _claimedBillUids = new Set();
+
 function renderOrders(orders){
   const now = Date.now();
   const EXPIRE_MS = 4 * 60 * 1000; // 4 minutes
-  // All orders from edge function are already filtered; split live vs history by age
-  const live = orders.filter(o => (now - new Date(o.order_time).getTime()) < EXPIRE_MS);
-  const history = orders.filter(o => (now - new Date(o.order_time).getTime()) >= EXPIRE_MS);
+  // Filter out orders claimed this session immediately — don't wait for edge function
+  const unclaimed = orders.filter(o => !_claimedBillUids.has(String(o.bill_uid)));
+  // Split live vs history by age
+  const live = unclaimed.filter(o => (now - new Date(o.order_time).getTime()) < EXPIRE_MS);
+  const history = unclaimed.filter(o => (now - new Date(o.order_time).getTime()) >= EXPIRE_MS);
 
   _ordersData = { live, history };
 
@@ -1726,7 +1731,10 @@ async function doStamp(){
     // After stamp: immediately re-fetch orders so the edge function re-runs,
     // sees this bill_uid is now in stamps table, and excludes it from results.
     // (Anon key cannot DELETE from pending_orders — only service role can.)
-    const hadSelectedOrder = !!A.selectedOrder;
+    // Mark this order as claimed locally — hides it from screen immediately
+    if(A.selectedOrder){
+      _claimedBillUids.add(String(A.selectedOrder.bill_uid));
+    }
     A.stamps++; A.visits++; A.today=true;
     renderCard(true);
     // Hide order banner
@@ -1738,14 +1746,9 @@ async function doStamp(){
     const left=STAMPS_NEEDED-A.stamps;
     if(A.stamps>=STAMPS_NEEDED) showToast('🎉 Card complete! Claim your free meal!','t-pink');
     else showToast(`⭐ Stamp added! ${left} more to go!`);
-    // After 3 seconds, return to orders screen and refresh
+    // After 3 seconds, return to orders screen (polling resumes via goOrders)
     setTimeout(() => {
       goOrders();
-      // fetchOrders after returning so claimed order is removed
-      if(hadSelectedOrder){
-        setTimeout(() => fetchOrders(), 1000);
-        setTimeout(() => fetchOrders(), 3000);
-      }
     }, 3000);
   } catch(e){
     showToast('Error adding stamp. Try again.','t-red');
