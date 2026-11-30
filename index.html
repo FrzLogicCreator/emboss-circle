@@ -1631,8 +1631,9 @@ let _promoIndex = 0;
 let _promoActive = false;
 
 function startPromoTimer(){
-  stopPromo();
   if(PROMO_VIDEOS.length === 0) return;
+  // Only start if not already counting down or playing
+  if(_promoTimer || _promoActive) return;
   _promoTimer = setTimeout(showPromo, PROMO_DELAY_MS);
 }
 
