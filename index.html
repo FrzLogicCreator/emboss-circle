@@ -1546,9 +1546,14 @@ function renderOrders(orders){
   if(show.length === 0){
     listEl.innerHTML = '';
     emptyEl.style.display = 'flex';
-    startPromoTimer(); // start countdown to promo video
+    // Only start promo timer when BOTH live and history are empty
+    if(history.length === 0){
+      startPromoTimer();
+    } else {
+      stopPromo(); // history still on screen — no video
+    }
   } else {
-    stopPromo(); // order arrived — kill video immediately
+    stopPromo(); // live order on screen — kill video immediately
     emptyEl.style.display = 'none';
     // Animate only new cards
     const newSet = new Set(arrivals.map(o => String(o.bill_uid)));
