@@ -1795,24 +1795,26 @@ async function doStamp(){
     // After stamp: immediately re-fetch orders so the edge function re-runs,
     // sees this bill_uid is now in stamps table, and excludes it from results.
     // (Anon key cannot DELETE from pending_orders — only service role can.)
-    if(A.selectedOrder){
-      // Small delay to let Supabase replicate the stamp insert, then refresh orders
-      setTimeout(() => fetchOrders(), 800);
-      setTimeout(() => fetchOrders(), 2500);
-    }
+    const hadSelectedOrder = !!A.selectedOrder;
     A.stamps++; A.visits++; A.today=true;
     renderCard(true);
     // Hide order banner
     const banner = document.getElementById('phone-order-banner');
     if(banner) banner.style.display = 'none';
     A.selectedOrder = null;
-    // Show thank you overlay (2.5s), then go to stamp card
+    // Show thank you overlay (2.5s), then go to stamp card, then refresh orders
     showThankYou(A.stamps, STAMPS_NEEDED);
     setTimeout(() => {
       go('s-stamps');
       const left=STAMPS_NEEDED-A.stamps;
       if(A.stamps>=STAMPS_NEEDED) showToast('🎉 Card complete! Claim your free meal!','t-pink');
       else showToast(`⭐ Stamp added! ${left} more to go!`);
+      // Re-fetch orders AFTER thank you screen and after navigating away
+      // so the claimed order is removed from the orders screen
+      if(hadSelectedOrder){
+        setTimeout(() => fetchOrders(), 500);
+        setTimeout(() => fetchOrders(), 2000);
+      }
     }, 2500);
   } catch(e){
     showToast('Error adding stamp. Try again.','t-red');
