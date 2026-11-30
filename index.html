@@ -591,12 +591,6 @@ html,body{
   0%,100%{transform: perspective(400px) rotateY(-8deg) rotateX(2deg) translateY(0px)}
   50%{transform: perspective(400px) rotateY(-6deg) rotateX(1deg) translateY(-10px)}
 }
-@keyframes tyBounce{
-  0%{transform:scale(0.3);opacity:0}
-  50%{transform:scale(1.25);opacity:1}
-  70%{transform:scale(0.9)}
-  100%{transform:scale(1)}
-}
 
 /* Orders list container */
 .orders-list-wrap{
@@ -1063,43 +1057,6 @@ html,body{
     <video id="promo-video" muted playsinline style="width:100%;height:100%;object-fit:cover"></video>
   </div>
 
-  <!-- Thank You overlay — shown after stamp collected -->
-  <div id="thankyou-overlay" style="display:none;position:fixed;inset:0;z-index:1000;
-    background:linear-gradient(160deg,#0d3528 0%,#104237 55%,#0a2d1f 100%);
-    flex-direction:column;align-items:center;justify-content:center;gap:0">
-
-    <!-- Decorative circles -->
-    <div style="position:absolute;top:-60px;right:-60px;width:220px;height:220px;border-radius:50%;background:rgba(237,168,203,.08);pointer-events:none"></div>
-    <div style="position:absolute;bottom:-80px;left:-60px;width:260px;height:260px;border-radius:50%;background:rgba(237,168,203,.05);pointer-events:none"></div>
-    <div style="position:absolute;top:30%;left:-40px;width:100px;height:100px;border-radius:50%;background:rgba(255,255,255,.03);pointer-events:none"></div>
-
-    <!-- Pink top accent line -->
-    <div style="position:absolute;top:0;left:0;right:0;height:4px;background:var(--pink)"></div>
-
-    <!-- Stamp icon -->
-    <div id="ty-stamp-icon" style="font-size:4.5rem;margin-bottom:18px;animation:tyBounce 0.6s cubic-bezier(.36,.07,.19,.97) both">⭐</div>
-
-    <!-- Arabic thank you -->
-    <div style="font-size:2.8rem;font-weight:900;color:var(--pink);letter-spacing:.02em;direction:rtl;margin-bottom:6px;line-height:1">شكراً لك</div>
-
-    <!-- Divider -->
-    <div style="width:60px;height:3px;background:var(--pink);border-radius:2px;margin:14px 0 16px;opacity:.5"></div>
-
-    <!-- English thank you -->
-    <div style="font-size:1.5rem;font-weight:800;color:rgba(255,255,255,.9);letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">Thank You</div>
-
-    <!-- Stamp count message -->
-    <div id="ty-msg" style="font-size:1rem;color:rgba(255,255,255,.55);font-weight:500;margin-top:6px;text-align:center;padding:0 32px;line-height:1.5"></div>
-
-    <!-- Bottom brand line -->
-    <div style="position:absolute;bottom:28px;left:0;right:0;text-align:center">
-      <div style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14);border-radius:20px;padding:5px 14px">
-        <span style="font-size:.8rem">🇸🇦</span>
-        <span style="font-size:0.62rem;font-weight:700;color:rgba(255,255,255,.6);letter-spacing:.04em">صُنع في السعودية · Made in Saudi</span>
-      </div>
-    </div>
-
-  </div>
 
 </div>
 
@@ -1710,32 +1667,6 @@ function stopPromo(){
   if(mascot) mascot.style.opacity = '1';
 }
 
-/* ══════════════════════════════════════
-   THANK YOU OVERLAY
-══════════════════════════════════════ */
-function showThankYou(stampsNow, stampsNeeded){
-  const overlay = document.getElementById('thankyou-overlay');
-  const msgEl = document.getElementById('ty-msg');
-  const iconEl = document.getElementById('ty-stamp-icon');
-  if(!overlay) return;
-
-  const left = stampsNeeded - stampsNow;
-  if(stampsNow >= stampsNeeded){
-    if(iconEl) iconEl.textContent = '🎉';
-    if(msgEl) msgEl.textContent = 'بطاقتك اكتملت! احصل على وجبتك المجانية · Card complete! Claim your free meal';
-  } else {
-    if(iconEl) iconEl.textContent = '⭐';
-    if(msgEl) msgEl.textContent = `${stampsNow} / ${stampsNeeded} ختمات · ${left} more stamp${left===1?'':'s'} to go`;
-  }
-
-  // Reset animation
-  if(iconEl){ iconEl.style.animation='none'; void iconEl.offsetWidth; iconEl.style.animation='tyBounce 0.6s cubic-bezier(.36,.07,.19,.97) both'; }
-
-  overlay.style.display = 'flex';
-  setTimeout(() => {
-    overlay.style.display = 'none';
-  }, 2500);
-}
 
 let _emptyPollCount = 0;
 let _pollActive = false;
@@ -1802,20 +1733,20 @@ async function doStamp(){
     const banner = document.getElementById('phone-order-banner');
     if(banner) banner.style.display = 'none';
     A.selectedOrder = null;
-    // Show thank you overlay (2.5s), then go to stamp card, then refresh orders
-    showThankYou(A.stamps, STAMPS_NEEDED);
+    // Go to stamp card immediately
+    go('s-stamps');
+    const left=STAMPS_NEEDED-A.stamps;
+    if(A.stamps>=STAMPS_NEEDED) showToast('🎉 Card complete! Claim your free meal!','t-pink');
+    else showToast(`⭐ Stamp added! ${left} more to go!`);
+    // After 3 seconds, return to orders screen and refresh
     setTimeout(() => {
-      go('s-stamps');
-      const left=STAMPS_NEEDED-A.stamps;
-      if(A.stamps>=STAMPS_NEEDED) showToast('🎉 Card complete! Claim your free meal!','t-pink');
-      else showToast(`⭐ Stamp added! ${left} more to go!`);
-      // Re-fetch orders AFTER thank you screen and after navigating away
-      // so the claimed order is removed from the orders screen
+      goOrders();
+      // fetchOrders after returning so claimed order is removed
       if(hadSelectedOrder){
-        setTimeout(() => fetchOrders(), 500);
-        setTimeout(() => fetchOrders(), 2000);
+        setTimeout(() => fetchOrders(), 1000);
+        setTimeout(() => fetchOrders(), 3000);
       }
-    }, 2500);
+    }, 3000);
   } catch(e){
     showToast('Error adding stamp. Try again.','t-red');
   } finally { if(btn) busy(btn,false); }
