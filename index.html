@@ -1480,6 +1480,23 @@ function goOrders(){
   go('s-orders');
   startPolling();
   startRealtime();
+  // VIDEO FIX: Unlock browser autoplay policy on first user interaction
+  // Browsers block video.play() unless the page has had a user touch/click first.
+  // We pre-load+pause the video silently on first visit so play() works later.
+  if(!window._videoUnlocked && PROMO_VIDEOS.length > 0){
+    window._videoUnlocked = true;
+    const v = document.getElementById('promo-video');
+    if(v){
+      v.src = PROMO_VIDEOS[0];
+      v.load();
+      const unlockPlay = v.play();
+      if(unlockPlay !== undefined){
+        unlockPlay.then(() => { v.pause(); v.currentTime = 0; v.src = ''; }).catch(() => {});
+      } else {
+        v.pause(); v.currentTime = 0; v.src = '';
+      }
+    }
+  }
 }
 
 function exitOrders(){
@@ -1508,7 +1525,7 @@ async function fetchOrders(){
       } else {
         _emptyPollCount = isBusy ? 0 : _emptyPollCount + 1;
       }
-      const delay = (isBusy || _emptyPollCount < 3) ? 8000 : 20000;
+      const delay = (isBusy || _emptyPollCount < 3) ? 8000 : 10000;
       _pollTimer = setTimeout(fetchOrders, delay);
     }
   } catch(e){}
@@ -1518,7 +1535,13 @@ async function fetchOrders(){
 let _displayedBillUids = new Set();
 
 // Track bill_uids claimed this session — never show them again on this tablet
-let _claimedBillUids = new Set();
+// Persisted to sessionStorage so a page refresh doesn't bring claimed orders back
+let _claimedBillUids = (function(){
+  try {
+    const saved = sessionStorage.getItem('emboss_claimed_' + (new URLSearchParams(window.location.search).get('branch') || 'olaya'));
+    return saved ? new Set(JSON.parse(saved)) : new Set();
+  } catch(e){ return new Set(); }
+})();
 
 function renderOrders(orders){
   const now = Date.now();
@@ -1567,17 +1590,26 @@ function renderOrders(orders){
   } else {
     histWrap.style.display = 'none';
     document.getElementById('orders-history-panel').style.display = 'none';
+    // FIX 5: Reset toggle label when history panel is hidden
+    const lbl = document.getElementById('history-toggle-label');
+    if(lbl) lbl.textContent = 'Show History';
   }
 }
 
+// FIX 3: Store full order objects in a map — never embed sensitive data in HTML
+const _ordersMap = new Map();
+
 function orderCard(o, isHistory=false, isNew=false){
+  // Store full order object in map keyed by bill_uid
+  _ordersMap.set(String(o.bill_uid), o);
   const t = new Date(o.order_time);
   const timeStr = t.toLocaleTimeString('en-SA', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Riyadh'});
   const summary = o.summary || 'Order';
   const truncSummary = summary.length > 55 ? summary.slice(0, 52) + '…' : summary;
   const histClass = isHistory ? ' card-history' : '';
   const newClass = isNew ? ' card-glow' : '';
-  const oJson = JSON.stringify(o).replace(/"/g,'&quot;');
+  // Only pass bill_uid to onclick — no sensitive data in HTML
+  const safeBillUid = String(o.bill_uid).replace(/'/g, '');
   const claimLabel = isHistory
     ? `<div class="btn-ar">سابق</div><div class="btn-en">CLAIM</div>`
     : `<div class="btn-ar">احصل عليه</div><div class="btn-en">CLAIM</div>`;
@@ -1590,13 +1622,16 @@ function orderCard(o, isHistory=false, isNew=false){
       <div class="oc-summary">${truncSummary}</div>
       <div class="oc-bottom">
         <div class="oc-amount">${Number(o.amount).toFixed(2)}<span>SAR</span></div>
-        <button class="oc-claim-btn" onclick="claimOrder(${oJson})">${claimLabel}</button>
+        <button class="oc-claim-btn" onclick="claimOrder('${safeBillUid}')">${claimLabel}</button>
       </div>
     </div>
   </div>`;
 }
 
-function claimOrder(order){
+function claimOrder(billUid){
+  // FIX 3: Look up full order from map — not from HTML
+  const order = _ordersMap.get(String(billUid));
+  if(!order) return; // order not found — do nothing safely
   A.selectedOrder = order;
   stopPolling();
   stopRealtime();
@@ -1667,6 +1702,7 @@ function playPromoVideo(){
 
 function stopPromo(){
   if(_promoTimer){ clearTimeout(_promoTimer); _promoTimer = null; }
+  _promoIndex = 0; // FIX 7: Always reset index so next promo starts from first video
   if(!_promoActive) return;
   _promoActive = false;
   const overlay = document.getElementById('promo-overlay');
@@ -1699,6 +1735,8 @@ function startRealtime(){
   try{
     _realtimeSub = db.channel('pending_orders_' + BRANCH)
       .on('postgres_changes', {event:'*', schema:'public', table:'pending_orders', filter:`branch=eq.${BRANCH}`}, () => {
+        // FIX 4: Cancel pending poll timer before fetching — prevents double edge function call
+        if(_pollTimer){ clearTimeout(_pollTimer); _pollTimer = null; }
         fetchOrders();
       })
       .subscribe();
@@ -1737,8 +1775,13 @@ async function doStamp(){
     // sees this bill_uid is now in stamps table, and excludes it from results.
     // (Anon key cannot DELETE from pending_orders — only service role can.)
     // Mark this order as claimed locally — hides it from screen immediately
+    // FIX 2: Also persist to sessionStorage so refresh doesn't bring it back
     if(A.selectedOrder){
       _claimedBillUids.add(String(A.selectedOrder.bill_uid));
+      try {
+        const key = 'emboss_claimed_' + BRANCH;
+        sessionStorage.setItem(key, JSON.stringify([..._claimedBillUids]));
+      } catch(e){}
     }
     A.stamps++; A.visits++; A.today=true;
     renderCard(true);
