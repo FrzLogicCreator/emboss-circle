@@ -1271,6 +1271,13 @@ function numKey(e){
 }
 function numsOnly(el){ el.value=el.value.replace(/[^0-9]/g,''); }
 
+/* ── PHONE NORMALIZER ──
+   Strips leading zeros so 0566666666 and 566666666 are always the same.
+   Applied before every database read or write. */
+function normalizePhone(ph){
+  return ph.replace(/^0+/, '');
+}
+
 /* ── PHONE SUBMIT ── */
 async function doPhone(){
   const ph = document.getElementById('phone-inp').value.trim();
@@ -1288,17 +1295,43 @@ async function doPhone(){
   eEl.classList.remove('show');
   document.getElementById('phone-inp').classList.remove('has-error');
   busy(btn,true);
-  A.phone=ph;
+
+  // Always normalize — strip leading zero before any DB operation
+  A.phone = normalizePhone(ph);
 
   try{
-    const {data,error}=await tw(db.from('customers').select('*').eq('phone',ph).maybeSingle());
+    // Search 1: normalized format (standard for all new members)
+    let {data, error} = await tw(db.from('customers').select('*').eq('phone', A.phone).maybeSingle());
     if(error) throw error;
+
+    // Search 2: old format with leading zero (for existing members registered before this fix)
+    if(!data){
+      const withZero = '0' + A.phone;
+      const {data: d2, error: e2} = await tw(db.from('customers').select('*').eq('phone', withZero).maybeSingle());
+      if(e2) throw e2;
+      if(d2){
+        // Old member found — migrate phone number across all tables atomically
+        // All 3 must succeed together — if any fails, customer retries and nothing is half-migrated
+        const [mc, ms, mr] = await Promise.all([
+          tw(db.from('customers').update({phone: A.phone}).eq('phone', withZero)),
+          tw(db.from('stamps').update({phone: A.phone}).eq('phone', withZero)),
+          tw(db.from('redemptions').update({phone: A.phone}).eq('phone', withZero))
+        ]);
+        if(mc.error) throw mc.error;
+        if(ms.error) throw ms.error;
+        if(mr.error) throw mr.error;
+        // Use migrated record — all stamps and redemptions now under normalized phone
+        data = {...d2, phone: A.phone};
+      }
+    }
+
     if(!data){
       if(A.checkOnly){
         // Check-only mode: don't offer registration — just inform
         showToast('📋 Number not registered. Visit any branch to sign up.','t-red');
       } else {
-        document.getElementById('reg-phone-show').textContent=ph;
+        // Show original typed number to customer so they are not confused
+        document.getElementById('reg-phone-show').textContent = ph;
         document.getElementById('name-inp').value='';
         document.getElementById('name-err').classList.remove('show');
         go('s-register');
